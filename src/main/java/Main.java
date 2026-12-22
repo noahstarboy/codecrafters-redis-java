@@ -6,8 +6,12 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class Main {
+  private static final Map<String, String> store = new ConcurrentHashMap<>();
+
   public static void main(String[] args) {
     System.out.println("Logs from your program will appear here!");
 
@@ -59,6 +63,20 @@ public class Main {
             String message = args.get(1);
             String response = "$" + message.length() + "\r\n" + message + "\r\n";
             outputStream.write(response.getBytes());
+          } else if (command.equals("SET") && args.size() > 2) {
+            String key = args.get(1);
+            String value = args.get(2);
+            store.put(key, value);
+            outputStream.write("+OK\r\n".getBytes());
+          } else if (command.equals("GET") && args.size() > 1) {
+            String key = args.get(1);
+            String value = store.get(key);
+            if (value == null) {
+              outputStream.write("$-1\r\n".getBytes());
+            } else {
+              String response = "$" + value.length() + "\r\n" + value + "\r\n";
+              outputStream.write(response.getBytes());
+            }
           }
           outputStream.flush();
         }
