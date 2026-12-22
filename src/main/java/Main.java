@@ -10,7 +10,17 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class Main {
-  private static final Map<String, String> store = new ConcurrentHashMap<>();
+  private static class ValueEntry {
+    String value;
+    Long expiryTimeMillis; // null means no expiry
+
+    ValueEntry(String value, Long expiryTimeMillis) {
+      this.value = value;
+      this.expiryTimeMillis = expiryTimeMillis;
+    }
+  }
+
+  private static final Map<String, ValueEntry> store = new ConcurrentHashMap<>();
 
   public static void main(String[] args) {
     System.out.println("Logs from your program will appear here!");
@@ -66,15 +76,31 @@ public class Main {
           } else if (command.equals("SET") && args.size() > 2) {
             String key = args.get(1);
             String value = args.get(2);
-            store.put(key, value);
+            Long expiryTimeMillis = null;
+
+            if (args.size() > 4) {
+              String option = args.get(3).toUpperCase();
+              long duration = Long.parseLong(args.get(4));
+              if (option.equals("PX")) {
+                expiryTimeMillis = System.currentTimeMillis() + duration;
+              } else if (option.equals("EX")) {
+                expiryTimeMillis = System.currentTimeMillis() + (duration * 1000);
+              }
+            }
+
+            store.put(key, new ValueEntry(value, expiryTimeMillis));
             outputStream.write("+OK\r\n".getBytes());
           } else if (command.equals("GET") && args.size() > 1) {
             String key = args.get(1);
-            String value = store.get(key);
-            if (value == null) {
+            ValueEntry entry = store.get(key);
+
+            if (entry == null || (entry.expiryTimeMillis != null && System.currentTimeMillis() > entry.expiryTimeMillis)) {
+              if (entry != null) {
+                store.remove(key);
+              }
               outputStream.write("$-1\r\n".getBytes());
             } else {
-              String response = "$" + value.length() + "\r\n" + value + "\r\n";
+              String response = "$" + entry.value.length() + "\r\n" + entry.value + "\r\n";
               outputStream.write(response.getBytes());
             }
           }
