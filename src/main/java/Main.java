@@ -118,6 +118,30 @@ public class Main {
 
             String response = ":" + size + "\r\n";
             outputStream.write(response.getBytes());
+          } else if (command.equals("LRANGE") && args.size() > 3) {
+            String key = args.get(1);
+            int start = Integer.parseInt(args.get(2));
+            int stop = Integer.parseInt(args.get(3));
+
+            List<String> list = listStore.get(key);
+            List<String> slice = new ArrayList<>();
+
+            if (list != null) {
+              synchronized (list) {
+                int n = list.size();
+                if (n > 0 && start < n && start <= stop) {
+                  int clampedStop = Math.min(stop, n - 1);
+                  slice.addAll(list.subList(start, clampedStop + 1));
+                }
+              }
+            }
+
+            StringBuilder response = new StringBuilder();
+            response.append("*").append(slice.size()).append("\r\n");
+            for (String item : slice) {
+              response.append("$").append(item.length()).append("\r\n").append(item).append("\r\n");
+            }
+            outputStream.write(response.toString().getBytes());
           }
           outputStream.flush();
         }
