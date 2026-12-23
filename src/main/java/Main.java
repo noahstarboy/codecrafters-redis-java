@@ -118,6 +118,20 @@ public class Main {
 
             String response = ":" + size + "\r\n";
             outputStream.write(response.getBytes());
+          } else if (command.equals("LPUSH") && args.size() > 2) {
+            String key = args.get(1);
+
+            List<String> list = listStore.computeIfAbsent(key, k -> new ArrayList<>());
+            int size;
+            synchronized (list) {
+              for (int i = 2; i < args.size(); i++) {
+                list.add(0, args.get(i));
+              }
+              size = list.size();
+            }
+
+            String response = ":" + size + "\r\n";
+            outputStream.write(response.getBytes());
           } else if (command.equals("LRANGE") && args.size() > 3) {
             String key = args.get(1);
             int start = Integer.parseInt(args.get(2));
