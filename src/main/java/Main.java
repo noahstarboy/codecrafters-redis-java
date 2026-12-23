@@ -4,7 +4,9 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,8 +22,17 @@ public class Main {
     }
   }
 
+  private static class Waiter {
+    final Object lock = new Object();
+    String key;
+    String value;
+    boolean fulfilled = false;
+  }
+
   private static final Map<String, ValueEntry> store = new ConcurrentHashMap<>();
   private static final Map<String, List<String>> listStore = new ConcurrentHashMap<>();
+  private static final Map<String, Deque<Waiter>> waitQueues = new ConcurrentHashMap<>();
+  private static final Object listLock = new Object();
 
   public static void main(String[] args) {
     System.out.println("Logs from your program will appear here!");
@@ -69,11 +80,11 @@ public class Main {
 
           String command = args.get(0).toUpperCase();
           if (command.equals("PING")) {
-            outputStream.write("+PONG\r\n".getBytes());
+            writeResponse(outputStream, "+PONG\r\n");
           } else if (command.equals("ECHO") && args.size() > 1) {
             String message = args.get(1);
             String response = "$" + message.length() + "\r\n" + message + "\r\n";
-            outputStream.write(response.getBytes());
+            writeResponse(outputStream, response);
           } else if (command.equals("SET") && args.size() > 2) {
             String key = args.get(1);
             String value = args.get(2);
@@ -90,7 +101,7 @@ public class Main {
             }
 
             store.put(key, new ValueEntry(value, expiryTimeMillis));
-            outputStream.write("+OK\r\n".getBytes());
+            writeResponse(outputStream, "+OK\r\n");
           } else if (command.equals("GET") && args.size() > 1) {
             String key = args.get(1);
             ValueEntry entry = store.get(key);
@@ -99,49 +110,48 @@ public class Main {
               if (entry != null) {
                 store.remove(key);
               }
-              outputStream.write("$-1\r\n".getBytes());
+              writeResponse(outputStream, "$-1\r\n");
             } else {
               String response = "$" + entry.value.length() + "\r\n" + entry.value + "\r\n";
-              outputStream.write(response.getBytes());
+              writeResponse(outputStream, response);
             }
           } else if (command.equals("RPUSH") && args.size() > 2) {
             String key = args.get(1);
-
-            List<String> list = listStore.computeIfAbsent(key, k -> new ArrayList<>());
             int size;
-            synchronized (list) {
+
+            synchronized (listLock) {
+              List<String> list = listStore.computeIfAbsent(key, k -> new ArrayList<>());
               for (int i = 2; i < args.size(); i++) {
                 list.add(args.get(i));
               }
+              dispatchWaiters(key, list);
               size = list.size();
             }
 
-            String response = ":" + size + "\r\n";
-            outputStream.write(response.getBytes());
+            writeResponse(outputStream, ":" + size + "\r\n");
           } else if (command.equals("LPUSH") && args.size() > 2) {
             String key = args.get(1);
-
-            List<String> list = listStore.computeIfAbsent(key, k -> new ArrayList<>());
             int size;
-            synchronized (list) {
+
+            synchronized (listLock) {
+              List<String> list = listStore.computeIfAbsent(key, k -> new ArrayList<>());
               for (int i = 2; i < args.size(); i++) {
                 list.add(0, args.get(i));
               }
+              dispatchWaiters(key, list);
               size = list.size();
             }
 
-            String response = ":" + size + "\r\n";
-            outputStream.write(response.getBytes());
+            writeResponse(outputStream, ":" + size + "\r\n");
           } else if (command.equals("LPOP") && args.size() > 1) {
             String key = args.get(1);
             boolean hasCount = args.size() > 2;
             int count = hasCount ? Integer.parseInt(args.get(2)) : 1;
-
-            List<String> list = listStore.get(key);
             List<String> removed = new ArrayList<>();
 
-            if (list != null && count > 0) {
-              synchronized (list) {
+            synchronized (listLock) {
+              List<String> list = listStore.get(key);
+              if (list != null && count > 0) {
                 int toRemove = Math.min(count, list.size());
                 for (int i = 0; i < toRemove; i++) {
                   removed.add(list.remove(0));
@@ -151,11 +161,10 @@ public class Main {
 
             if (!hasCount) {
               if (removed.isEmpty()) {
-                outputStream.write("$-1\r\n".getBytes());
+                writeResponse(outputStream, "$-1\r\n");
               } else {
                 String item = removed.get(0);
-                String response = "$" + item.length() + "\r\n" + item + "\r\n";
-                outputStream.write(response.getBytes());
+                writeResponse(outputStream, "$" + item.length() + "\r\n" + item + "\r\n");
               }
             } else {
               StringBuilder response = new StringBuilder();
@@ -163,31 +172,76 @@ public class Main {
               for (String item : removed) {
                 response.append("$").append(item.length()).append("\r\n").append(item).append("\r\n");
               }
-              outputStream.write(response.toString().getBytes());
+              writeResponse(outputStream, response.toString());
+            }
+          } else if (command.equals("BLPOP") && args.size() > 2) {
+            String key = args.get(1);
+            double timeoutSeconds = Double.parseDouble(args.get(2));
+            Waiter waiter = new Waiter();
+            boolean immediate = false;
+
+            synchronized (listLock) {
+              List<String> list = listStore.get(key);
+              if (list != null && !list.isEmpty()) {
+                waiter.key = key;
+                waiter.value = list.remove(0);
+                waiter.fulfilled = true;
+                immediate = true;
+              } else {
+                waitQueues.computeIfAbsent(key, k -> new ArrayDeque<>()).addLast(waiter);
+              }
+            }
+
+            if (!immediate) {
+              synchronized (waiter.lock) {
+                while (!waiter.fulfilled) {
+                  if (timeoutSeconds == 0) {
+                    waiter.lock.wait();
+                  } else {
+                    long timeoutMillis = (long) (timeoutSeconds * 1000);
+                    waiter.lock.wait(timeoutMillis);
+                    if (!waiter.fulfilled) {
+                      synchronized (listLock) {
+                        Deque<Waiter> queue = waitQueues.get(key);
+                        if (queue != null) {
+                          queue.remove(waiter);
+                        }
+                      }
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+
+            if (!waiter.fulfilled) {
+              writeResponse(outputStream, "*-1\r\n");
+            } else {
+              String response = "*2\r\n$" + waiter.key.length() + "\r\n" + waiter.key + "\r\n$"
+                  + waiter.value.length() + "\r\n" + waiter.value + "\r\n";
+              writeResponse(outputStream, response);
             }
           } else if (command.equals("LLEN") && args.size() > 1) {
             String key = args.get(1);
-            List<String> list = listStore.get(key);
             int size = 0;
 
-            if (list != null) {
-              synchronized (list) {
+            synchronized (listLock) {
+              List<String> list = listStore.get(key);
+              if (list != null) {
                 size = list.size();
               }
             }
 
-            String response = ":" + size + "\r\n";
-            outputStream.write(response.getBytes());
+            writeResponse(outputStream, ":" + size + "\r\n");
           } else if (command.equals("LRANGE") && args.size() > 3) {
             String key = args.get(1);
             int start = Integer.parseInt(args.get(2));
             int stop = Integer.parseInt(args.get(3));
-
-            List<String> list = listStore.get(key);
             List<String> slice = new ArrayList<>();
 
-            if (list != null) {
-              synchronized (list) {
+            synchronized (listLock) {
+              List<String> list = listStore.get(key);
+              if (list != null) {
                 int n = list.size();
                 if (n > 0) {
                   int normStart = start < 0 ? Math.max(0, n + start) : start;
@@ -206,13 +260,12 @@ public class Main {
             for (String item : slice) {
               response.append("$").append(item.length()).append("\r\n").append(item).append("\r\n");
             }
-            outputStream.write(response.toString().getBytes());
+            writeResponse(outputStream, response.toString());
           }
-          outputStream.flush();
         }
       }
-    } catch (IOException e) {
-      System.out.println("IOException: " + e.getMessage());
+    } catch (IOException | InterruptedException e) {
+      System.out.println("Exception: " + e.getMessage());
     } finally {
       try {
         if (clientSocket != null) {
@@ -221,6 +274,30 @@ public class Main {
       } catch (IOException e) {
         System.out.println("IOException: " + e.getMessage());
       }
+    }
+  }
+
+  private static void dispatchWaiters(String key, List<String> list) {
+    Deque<Waiter> queue = waitQueues.get(key);
+    if (queue == null) return;
+
+    while (!queue.isEmpty() && !list.isEmpty()) {
+      Waiter waiter = queue.pollFirst();
+      if (waiter == null) break;
+      synchronized (waiter.lock) {
+        if (waiter.fulfilled) continue;
+        waiter.key = key;
+        waiter.value = list.remove(0);
+        waiter.fulfilled = true;
+        waiter.lock.notify();
+      }
+    }
+  }
+
+  private static void writeResponse(OutputStream outputStream, String response) throws IOException {
+    synchronized (outputStream) {
+      outputStream.write(response.getBytes());
+      outputStream.flush();
     }
   }
 }
