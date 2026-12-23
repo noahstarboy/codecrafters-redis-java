@@ -106,12 +106,13 @@ public class Main {
             }
           } else if (command.equals("RPUSH") && args.size() > 2) {
             String key = args.get(1);
-            String element = args.get(2);
 
             List<String> list = listStore.computeIfAbsent(key, k -> new ArrayList<>());
             int size;
             synchronized (list) {
-              list.add(element);
+              for (int i = 2; i < args.size(); i++) {
+                list.add(args.get(i));
+              }
               size = list.size();
             }
 
