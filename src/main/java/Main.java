@@ -129,9 +129,14 @@ public class Main {
             if (list != null) {
               synchronized (list) {
                 int n = list.size();
-                if (n > 0 && start < n && start <= stop) {
-                  int clampedStop = Math.min(stop, n - 1);
-                  slice.addAll(list.subList(start, clampedStop + 1));
+                if (n > 0) {
+                  int normStart = start < 0 ? Math.max(0, n + start) : start;
+                  int normStop = stop < 0 ? Math.max(0, n + stop) : stop;
+
+                  if (normStart < n && normStart <= normStop) {
+                    int clampedStop = Math.min(normStop, n - 1);
+                    slice.addAll(list.subList(normStart, clampedStop + 1));
+                  }
                 }
               }
             }
