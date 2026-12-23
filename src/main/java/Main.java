@@ -193,21 +193,31 @@ public class Main {
             }
 
             if (!immediate) {
+              long deadlineMillis = timeoutSeconds > 0
+                  ? System.currentTimeMillis() + Math.max(1L, (long) (timeoutSeconds * 1000.0))
+                  : Long.MAX_VALUE;
+
               synchronized (waiter.lock) {
                 while (!waiter.fulfilled) {
                   if (timeoutSeconds == 0) {
                     waiter.lock.wait();
                   } else {
-                    long timeoutMillis = (long) (timeoutSeconds * 1000);
-                    waiter.lock.wait(timeoutMillis);
-                    if (!waiter.fulfilled) {
-                      synchronized (listLock) {
-                        Deque<Waiter> queue = waitQueues.get(key);
-                        if (queue != null) {
-                          queue.remove(waiter);
-                        }
-                      }
+                    long remaining = deadlineMillis - System.currentTimeMillis();
+                    if (remaining <= 0) {
                       break;
+                    }
+                    waiter.lock.wait(remaining);
+                  }
+                }
+              }
+
+              if (!waiter.fulfilled) {
+                synchronized (listLock) {
+                  Deque<Waiter> queue = waitQueues.get(key);
+                  if (queue != null) {
+                    queue.remove(waiter);
+                    if (queue.isEmpty()) {
+                      waitQueues.remove(key);
                     }
                   }
                 }
@@ -291,6 +301,10 @@ public class Main {
         waiter.fulfilled = true;
         waiter.lock.notify();
       }
+    }
+
+    if (queue.isEmpty()) {
+      waitQueues.remove(key);
     }
   }
 
