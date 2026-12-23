@@ -134,22 +134,36 @@ public class Main {
             outputStream.write(response.getBytes());
           } else if (command.equals("LPOP") && args.size() > 1) {
             String key = args.get(1);
-            List<String> list = listStore.get(key);
-            String removed = null;
+            boolean hasCount = args.size() > 2;
+            int count = hasCount ? Integer.parseInt(args.get(2)) : 1;
 
-            if (list != null) {
+            List<String> list = listStore.get(key);
+            List<String> removed = new ArrayList<>();
+
+            if (list != null && count > 0) {
               synchronized (list) {
-                if (!list.isEmpty()) {
-                  removed = list.remove(0);
+                int toRemove = Math.min(count, list.size());
+                for (int i = 0; i < toRemove; i++) {
+                  removed.add(list.remove(0));
                 }
               }
             }
 
-            if (removed == null) {
-              outputStream.write("$-1\r\n".getBytes());
+            if (!hasCount) {
+              if (removed.isEmpty()) {
+                outputStream.write("$-1\r\n".getBytes());
+              } else {
+                String item = removed.get(0);
+                String response = "$" + item.length() + "\r\n" + item + "\r\n";
+                outputStream.write(response.getBytes());
+              }
             } else {
-              String response = "$" + removed.length() + "\r\n" + removed + "\r\n";
-              outputStream.write(response.getBytes());
+              StringBuilder response = new StringBuilder();
+              response.append("*").append(removed.size()).append("\r\n");
+              for (String item : removed) {
+                response.append("$").append(item.length()).append("\r\n").append(item).append("\r\n");
+              }
+              outputStream.write(response.toString().getBytes());
             }
           } else if (command.equals("LLEN") && args.size() > 1) {
             String key = args.get(1);
