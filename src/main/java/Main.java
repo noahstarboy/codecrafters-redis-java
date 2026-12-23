@@ -124,8 +124,8 @@ public class Main {
               for (int i = 2; i < args.size(); i++) {
                 list.add(args.get(i));
               }
-              dispatchWaiters(key, list);
               size = list.size();
+              dispatchWaiters(key, list);
             }
 
             writeResponse(outputStream, ":" + size + "\r\n");
@@ -138,8 +138,8 @@ public class Main {
               for (int i = 2; i < args.size(); i++) {
                 list.add(0, args.get(i));
               }
-              dispatchWaiters(key, list);
               size = list.size();
+              dispatchWaiters(key, list);
             }
 
             writeResponse(outputStream, ":" + size + "\r\n");
