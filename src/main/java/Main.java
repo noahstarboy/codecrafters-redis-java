@@ -132,6 +132,25 @@ public class Main {
 
             String response = ":" + size + "\r\n";
             outputStream.write(response.getBytes());
+          } else if (command.equals("LPOP") && args.size() > 1) {
+            String key = args.get(1);
+            List<String> list = listStore.get(key);
+            String removed = null;
+
+            if (list != null) {
+              synchronized (list) {
+                if (!list.isEmpty()) {
+                  removed = list.remove(0);
+                }
+              }
+            }
+
+            if (removed == null) {
+              outputStream.write("$-1\r\n".getBytes());
+            } else {
+              String response = "$" + removed.length() + "\r\n" + removed + "\r\n";
+              outputStream.write(response.getBytes());
+            }
           } else if (command.equals("LLEN") && args.size() > 1) {
             String key = args.get(1);
             List<String> list = listStore.get(key);
