@@ -132,6 +132,19 @@ public class Main {
 
             String response = ":" + size + "\r\n";
             outputStream.write(response.getBytes());
+          } else if (command.equals("LLEN") && args.size() > 1) {
+            String key = args.get(1);
+            List<String> list = listStore.get(key);
+            int size = 0;
+
+            if (list != null) {
+              synchronized (list) {
+                size = list.size();
+              }
+            }
+
+            String response = ":" + size + "\r\n";
+            outputStream.write(response.getBytes());
           } else if (command.equals("LRANGE") && args.size() > 3) {
             String key = args.get(1);
             int start = Integer.parseInt(args.get(2));
