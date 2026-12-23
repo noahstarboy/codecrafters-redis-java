@@ -21,6 +21,7 @@ public class Main {
   }
 
   private static final Map<String, ValueEntry> store = new ConcurrentHashMap<>();
+  private static final Map<String, List<String>> listStore = new ConcurrentHashMap<>();
 
   public static void main(String[] args) {
     System.out.println("Logs from your program will appear here!");
@@ -103,6 +104,19 @@ public class Main {
               String response = "$" + entry.value.length() + "\r\n" + entry.value + "\r\n";
               outputStream.write(response.getBytes());
             }
+          } else if (command.equals("RPUSH") && args.size() > 2) {
+            String key = args.get(1);
+            String element = args.get(2);
+
+            List<String> list = listStore.computeIfAbsent(key, k -> new ArrayList<>());
+            int size;
+            synchronized (list) {
+              list.add(element);
+              size = list.size();
+            }
+
+            String response = ":" + size + "\r\n";
+            outputStream.write(response.getBytes());
           }
           outputStream.flush();
         }
