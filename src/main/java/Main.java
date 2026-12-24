@@ -25,10 +25,14 @@ public class Main {
 
   private static class StreamEntry {
     final String id;
+    final long ms;
+    final long seq;
     final Map<String, String> fields = new LinkedHashMap<>();
 
-    StreamEntry(String id) {
+    StreamEntry(String id, long ms, long seq) {
       this.id = id;
+      this.ms = ms;
+      this.seq = seq;
     }
   }
 
@@ -147,15 +151,39 @@ public class Main {
           } else if (command.equals("XADD") && args.size() >= 5) {
             String key = args.get(1);
             String id = args.get(2);
-            StreamEntry entry = new StreamEntry(id);
 
-            for (int i = 3; i + 1 < args.size(); i += 2) {
-              entry.fields.put(args.get(i), args.get(i + 1));
+            String[] parts = id.split("-", 2);
+            long ms = Long.parseLong(parts[0]);
+            long seq = Long.parseLong(parts[1]);
+
+            if (ms == 0 && seq == 0) {
+              writeResponse(outputStream, "-ERR The ID specified in XADD must be greater than 0-0\r\n");
+              continue;
             }
 
             List<StreamEntry> stream = streamStore.computeIfAbsent(key, k -> new ArrayList<>());
+            boolean valid = true;
+
             synchronized (stream) {
-              stream.add(entry);
+              if (!stream.isEmpty()) {
+                StreamEntry last = stream.get(stream.size() - 1);
+                if (ms < last.ms || (ms == last.ms && seq <= last.seq)) {
+                  valid = false;
+                }
+              }
+
+              if (valid) {
+                StreamEntry entry = new StreamEntry(id, ms, seq);
+                for (int i = 3; i + 1 < args.size(); i += 2) {
+                  entry.fields.put(args.get(i), args.get(i + 1));
+                }
+                stream.add(entry);
+              }
+            }
+
+            if (!valid) {
+              writeResponse(outputStream, "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n");
+              continue;
             }
 
             String response = "$" + id.length() + "\r\n" + id + "\r\n";
