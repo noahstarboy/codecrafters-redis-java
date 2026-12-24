@@ -152,14 +152,21 @@ public class Main {
             String key = args.get(1);
             String rawId = args.get(2);
 
-            String[] parts = rawId.split("-", 2);
-            long ms = Long.parseLong(parts[0]);
-            boolean autoSeq = parts.length == 2 && parts[1].equals("*");
-            long seq = autoSeq ? -1L : Long.parseLong(parts[1]);
+            boolean autoFull = rawId.equals("*");
+            long ms = -1L;
+            boolean autoSeq = false;
+            long seq = -1L;
 
-            if (!autoSeq && ms == 0 && seq == 0) {
-              writeResponse(outputStream, "-ERR The ID specified in XADD must be greater than 0-0\r\n");
-              continue;
+            if (!autoFull) {
+              String[] parts = rawId.split("-", 2);
+              ms = Long.parseLong(parts[0]);
+              autoSeq = parts.length == 2 && parts[1].equals("*");
+              seq = autoSeq ? -1L : Long.parseLong(parts[1]);
+
+              if (!autoSeq && ms == 0 && seq == 0) {
+                writeResponse(outputStream, "-ERR The ID specified in XADD must be greater than 0-0\r\n");
+                continue;
+              }
             }
 
             List<StreamEntry> stream = streamStore.computeIfAbsent(key, k -> new ArrayList<>());
@@ -169,7 +176,17 @@ public class Main {
             synchronized (stream) {
               StreamEntry last = stream.isEmpty() ? null : stream.get(stream.size() - 1);
 
-              if (autoSeq) {
+              if (autoFull) {
+                ms = System.currentTimeMillis();
+                Long maxSeqForMs = null;
+                for (StreamEntry e : stream) {
+                  if (e.ms == ms && (maxSeqForMs == null || e.seq > maxSeqForMs)) {
+                    maxSeqForMs = e.seq;
+                  }
+                }
+                seq = (maxSeqForMs != null) ? maxSeqForMs + 1 : 0L;
+                finalId = ms + "-" + seq;
+              } else if (autoSeq) {
                 if (last != null && ms < last.ms) {
                   error = "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n";
                 } else {
@@ -179,11 +196,7 @@ public class Main {
                       maxSeqForMs = e.seq;
                     }
                   }
-                  if (maxSeqForMs != null) {
-                    seq = maxSeqForMs + 1;
-                  } else {
-                    seq = (ms == 0) ? 1L : 0L;
-                  }
+                  seq = (maxSeqForMs != null) ? maxSeqForMs + 1 : ((ms == 0) ? 1L : 0L);
                   finalId = ms + "-" + seq;
                 }
               } else {
