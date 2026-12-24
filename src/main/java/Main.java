@@ -115,6 +115,20 @@ public class Main {
               String response = "$" + entry.value.length() + "\r\n" + entry.value + "\r\n";
               writeResponse(outputStream, response);
             }
+          } else if (command.equals("TYPE") && args.size() > 1) {
+            String key = args.get(1);
+            ValueEntry entry = store.get(key);
+
+            if (entry != null && entry.expiryTimeMillis != null && System.currentTimeMillis() > entry.expiryTimeMillis) {
+              store.remove(key);
+              entry = null;
+            }
+
+            if (entry == null) {
+              writeResponse(outputStream, "+none\r\n");
+            } else {
+              writeResponse(outputStream, "+string\r\n");
+            }
           } else if (command.equals("RPUSH") && args.size() > 2) {
             String key = args.get(1);
             int size;
