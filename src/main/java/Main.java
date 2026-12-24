@@ -150,30 +150,52 @@ public class Main {
             }
           } else if (command.equals("XADD") && args.size() >= 5) {
             String key = args.get(1);
-            String id = args.get(2);
+            String rawId = args.get(2);
 
-            String[] parts = id.split("-", 2);
+            String[] parts = rawId.split("-", 2);
             long ms = Long.parseLong(parts[0]);
-            long seq = Long.parseLong(parts[1]);
+            boolean autoSeq = parts.length == 2 && parts[1].equals("*");
+            long seq = autoSeq ? -1L : Long.parseLong(parts[1]);
 
-            if (ms == 0 && seq == 0) {
+            if (!autoSeq && ms == 0 && seq == 0) {
               writeResponse(outputStream, "-ERR The ID specified in XADD must be greater than 0-0\r\n");
               continue;
             }
 
             List<StreamEntry> stream = streamStore.computeIfAbsent(key, k -> new ArrayList<>());
-            boolean valid = true;
+            String error = null;
+            String finalId = null;
 
             synchronized (stream) {
-              if (!stream.isEmpty()) {
-                StreamEntry last = stream.get(stream.size() - 1);
-                if (ms < last.ms || (ms == last.ms && seq <= last.seq)) {
-                  valid = false;
+              StreamEntry last = stream.isEmpty() ? null : stream.get(stream.size() - 1);
+
+              if (autoSeq) {
+                if (last != null && ms < last.ms) {
+                  error = "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n";
+                } else {
+                  Long maxSeqForMs = null;
+                  for (StreamEntry e : stream) {
+                    if (e.ms == ms && (maxSeqForMs == null || e.seq > maxSeqForMs)) {
+                      maxSeqForMs = e.seq;
+                    }
+                  }
+                  if (maxSeqForMs != null) {
+                    seq = maxSeqForMs + 1;
+                  } else {
+                    seq = (ms == 0) ? 1L : 0L;
+                  }
+                  finalId = ms + "-" + seq;
+                }
+              } else {
+                if (last != null && (ms < last.ms || (ms == last.ms && seq <= last.seq))) {
+                  error = "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n";
+                } else {
+                  finalId = rawId;
                 }
               }
 
-              if (valid) {
-                StreamEntry entry = new StreamEntry(id, ms, seq);
+              if (error == null) {
+                StreamEntry entry = new StreamEntry(finalId, ms, seq);
                 for (int i = 3; i + 1 < args.size(); i += 2) {
                   entry.fields.put(args.get(i), args.get(i + 1));
                 }
@@ -181,12 +203,12 @@ public class Main {
               }
             }
 
-            if (!valid) {
-              writeResponse(outputStream, "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n");
+            if (error != null) {
+              writeResponse(outputStream, error);
               continue;
             }
 
-            String response = "$" + id.length() + "\r\n" + id + "\r\n";
+            String response = "$" + finalId.length() + "\r\n" + finalId + "\r\n";
             writeResponse(outputStream, response);
           } else if (command.equals("RPUSH") && args.size() > 2) {
             String key = args.get(1);
