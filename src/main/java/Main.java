@@ -7,6 +7,7 @@ import java.net.Socket;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -22,6 +23,15 @@ public class Main {
     }
   }
 
+  private static class StreamEntry {
+    final String id;
+    final Map<String, String> fields = new LinkedHashMap<>();
+
+    StreamEntry(String id) {
+      this.id = id;
+    }
+  }
+
   private static class Waiter {
     final Object lock = new Object();
     String key;
@@ -31,6 +41,7 @@ public class Main {
 
   private static final Map<String, ValueEntry> store = new ConcurrentHashMap<>();
   private static final Map<String, List<String>> listStore = new ConcurrentHashMap<>();
+  private static final Map<String, List<StreamEntry>> streamStore = new ConcurrentHashMap<>();
   private static final Map<String, Deque<Waiter>> waitQueues = new ConcurrentHashMap<>();
   private static final Object listLock = new Object();
 
@@ -124,11 +135,31 @@ public class Main {
               entry = null;
             }
 
-            if (entry == null) {
-              writeResponse(outputStream, "+none\r\n");
-            } else {
+            if (entry != null) {
               writeResponse(outputStream, "+string\r\n");
+            } else if (streamStore.containsKey(key)) {
+              writeResponse(outputStream, "+stream\r\n");
+            } else if (listStore.containsKey(key)) {
+              writeResponse(outputStream, "+list\r\n");
+            } else {
+              writeResponse(outputStream, "+none\r\n");
             }
+          } else if (command.equals("XADD") && args.size() >= 5) {
+            String key = args.get(1);
+            String id = args.get(2);
+            StreamEntry entry = new StreamEntry(id);
+
+            for (int i = 3; i + 1 < args.size(); i += 2) {
+              entry.fields.put(args.get(i), args.get(i + 1));
+            }
+
+            List<StreamEntry> stream = streamStore.computeIfAbsent(key, k -> new ArrayList<>());
+            synchronized (stream) {
+              stream.add(entry);
+            }
+
+            String response = "$" + id.length() + "\r\n" + id + "\r\n";
+            writeResponse(outputStream, response);
           } else if (command.equals("RPUSH") && args.size() > 2) {
             String key = args.get(1);
             int size;
